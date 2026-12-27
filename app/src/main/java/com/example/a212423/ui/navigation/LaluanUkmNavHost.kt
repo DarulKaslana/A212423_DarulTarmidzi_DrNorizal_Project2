@@ -4,33 +4,52 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.a212423.data.AppDatabase
+import com.example.a212423.data.FirebaseService
+import com.example.a212423.data.OfflineTicketRepository
+import com.example.a212423.ui.screens.CloudFeedScreen
 import com.example.a212423.ui.screens.FareCalculatorScreen
 import com.example.a212423.ui.screens.HomeScreen
+import com.example.a212423.ui.screens.LiveApiScreen
 import com.example.a212423.ui.screens.PlannerScreen
 import com.example.a212423.ui.screens.RouteDetailScreen
+import com.example.a212423.ui.screens.SensorScreen
 import com.example.a212423.ui.screens.TicketSummaryScreen
 import com.example.a212423.ui.viewmodel.TransitViewModel
 
 /**
- * Project 1 Enum with 5 Distinct Screens
+ * Project 2 Navigation Routes — 8 Distinct Screens (Exceeding the 7-screen minimum requirement)
  */
 enum class LaluanUkmScreen(val title: String) {
-    HOME(title = "LaluanUKM - SDG 11 Home"),
-    PLANNER(title = "1. Route & Trip Form"),
-    CALCULATOR(title = "2. Fare & CO2 Processing"),
-    ROUTE_DETAIL(title = "3. Campus Route Details"),
-    SUMMARY(title = "4. Booked Passes Summary List")
+    HOME(title = "LaluanUKM • SDG 11"),
+    PLANNER(title = "Trip Planner Form"),
+    CALCULATOR(title = "Fare & CO₂ Calculator"),
+    ROUTE_DETAIL(title = "Campus Route Details"),
+    SUMMARY(title = "Saved Passes (Room DB)"),
+    LIVE_API(title = "Live Weather & AQI API"),
+    GPS_SENSOR(title = "GPS & Motion Sensors"),
+    CLOUD_FEED(title = "Community Cloud Feed")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,13 +82,27 @@ fun LaluanUkmAppBar(
 
 @Composable
 fun LaluanUkmApp(
-    viewModel: TransitViewModel = viewModel(),
     navController: NavHostController = rememberNavController()
 ) {
+    val context = LocalContext.current
+    val viewModel: TransitViewModel = viewModel(
+        factory = object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                val database = AppDatabase.getDatabase(context)
+                val repository = OfflineTicketRepository(database.ticketDao())
+                val firebaseService = FirebaseService(context)
+                @Suppress("UNCHECKED_CAST")
+                return TransitViewModel(repository, firebaseService) as T
+            }
+        }
+    )
+
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: LaluanUkmScreen.HOME.name
     val currentScreen = LaluanUkmScreen.entries.find { it.name == currentRoute } ?: LaluanUkmScreen.HOME
     val uiState by viewModel.uiState.collectAsState()
+    val savedRoomTickets by viewModel.roomTicketsStream.collectAsState()
+    val totalCo2Saved by viewModel.totalCo2SavedStream.collectAsState()
 
     Scaffold(
         topBar = {
@@ -87,27 +120,33 @@ fun LaluanUkmApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Screen 1: Home Menu
+            // Screen 1: Home Dashboard
             composable(route = LaluanUkmScreen.HOME.name) {
                 HomeScreen(
                     uiState = uiState,
+                    savedRoomTickets = savedRoomTickets,
+                    totalCo2Saved = totalCo2Saved,
+                    onDeleteRoomTicket = { ticket -> viewModel.deleteTicketFromRoom(ticket) },
                     onNavigateToPlanner = { navController.navigate(LaluanUkmScreen.PLANNER.name) },
                     onNavigateToCalculator = { navController.navigate(LaluanUkmScreen.CALCULATOR.name) },
                     onNavigateToDetail = { navController.navigate(LaluanUkmScreen.ROUTE_DETAIL.name) },
-                    onNavigateToSummary = { navController.navigate(LaluanUkmScreen.SUMMARY.name) }
+                    onNavigateToSummary = { navController.navigate(LaluanUkmScreen.SUMMARY.name) },
+                    onNavigateToApi = { navController.navigate(LaluanUkmScreen.LIVE_API.name) },
+                    onNavigateToSensor = { navController.navigate(LaluanUkmScreen.GPS_SENSOR.name) },
+                    onNavigateToCloud = { navController.navigate(LaluanUkmScreen.CLOUD_FEED.name) }
                 )
             }
 
-            // Screen 2: Form Input
+            // Screen 2: Trip Form Input
             composable(route = LaluanUkmScreen.PLANNER.name) {
                 PlannerScreen(
                     viewModel = viewModel,
                     uiState = uiState,
-                    onNavigateToCalculator = { navController.navigate(LaluanUkmScreen.CALCULATOR.name) }
+                    onNavigateToSummary = { navController.navigate(LaluanUkmScreen.SUMMARY.name) }
                 )
             }
 
-            // Screen 3: Calculation & Processing
+            // Screen 3: Fare & CO2 Calculation
             composable(route = LaluanUkmScreen.CALCULATOR.name) {
                 FareCalculatorScreen(
                     uiState = uiState,
@@ -116,7 +155,7 @@ fun LaluanUkmApp(
                 )
             }
 
-            // Screen 4: Item Detail / Profile
+            // Screen 4: Campus Route Details
             composable(route = LaluanUkmScreen.ROUTE_DETAIL.name) {
                 RouteDetailScreen(
                     onNavigateToPlanner = { navController.navigate(LaluanUkmScreen.PLANNER.name) },
@@ -124,15 +163,50 @@ fun LaluanUkmApp(
                 )
             }
 
-            // Screen 5: Summary List
+            // Screen 5: Room DB Persistent Passes List
             composable(route = LaluanUkmScreen.SUMMARY.name) {
                 TicketSummaryScreen(
                     viewModel = viewModel,
-                    uiState = uiState,
+                    savedRoomTickets = savedRoomTickets,
                     onNavigateToHome = {
                         navController.popBackStack(LaluanUkmScreen.HOME.name, inclusive = false)
                     },
-                    onNavigateToPlanner = { navController.navigate(LaluanUkmScreen.PLANNER.name) }
+                    onNavigateToPlanner = { navController.navigate(LaluanUkmScreen.PLANNER.name) },
+                    onNavigateToCloud = { navController.navigate(LaluanUkmScreen.CLOUD_FEED.name) }
+                )
+            }
+
+            // Screen 6: Live REST API (Open-Meteo Weather & Air Quality)
+            composable(route = LaluanUkmScreen.LIVE_API.name) {
+                LiveApiScreen(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    onNavigateToPlanner = { navController.navigate(LaluanUkmScreen.PLANNER.name) },
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+
+            // Screen 7: Hardware Sensors (GPS Location & Accelerometer)
+            composable(route = LaluanUkmScreen.GPS_SENSOR.name) {
+                SensorScreen(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    onUseNearestInPlanner = {
+                        viewModel.applyNearestStopToPlanner()
+                        navController.navigate(LaluanUkmScreen.PLANNER.name)
+                    },
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+
+            // Screen 8: Firebase Firestore Community Eco-Commute Feed
+            composable(route = LaluanUkmScreen.CLOUD_FEED.name) {
+                CloudFeedScreen(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    savedRoomTickets = savedRoomTickets,
+                    onNavigateToPlanner = { navController.navigate(LaluanUkmScreen.PLANNER.name) },
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
         }

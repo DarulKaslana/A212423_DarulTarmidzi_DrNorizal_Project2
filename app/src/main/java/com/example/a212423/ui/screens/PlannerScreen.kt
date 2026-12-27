@@ -7,7 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.ConfirmationNumber
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.*
@@ -23,7 +23,7 @@ import com.example.a212423.ui.viewmodel.TransitViewModel
 fun PlannerScreen(
     viewModel: TransitViewModel,
     uiState: TransitUiState,
-    onNavigateToCalculator: () -> Unit,
+    onNavigateToSummary: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val transportModes = listOf(
@@ -42,13 +42,13 @@ fun PlannerScreen(
     ) {
         item {
             Text(
-                text = "Screen 2: Route & Trip Form Input",
+                text = "Project 2: Room DB Trip Form",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Enter trip details to calculate student fare and add a pass to shared ViewModel state.",
+                text = "Enter trip details to calculate student fare and save permanently to local Room Database.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -197,22 +197,22 @@ fun PlannerScreen(
             }
         }
 
-        // Action Button -> Proceed to Screen 3 (Calculator / Processing) & Add Item
+        // Action Button -> Save to Room Database & Navigate to Summary
         item {
             Button(
                 onClick = {
-                    viewModel.addPassToSummaryList()
-                    onNavigateToCalculator()
+                    viewModel.saveTicketToRoom()
+                    onNavigateToSummary()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = MaterialTheme.shapes.medium
             ) {
-                Icon(Icons.Default.ConfirmationNumber, contentDescription = "Add")
+                Icon(Icons.Default.Storage, contentDescription = "Save to Room")
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Calculate Fare & Add Pass to List",
+                    text = "Save Ticket to Room DB & View Passes",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

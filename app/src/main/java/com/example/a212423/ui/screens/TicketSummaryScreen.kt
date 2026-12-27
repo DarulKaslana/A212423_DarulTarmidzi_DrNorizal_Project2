@@ -4,37 +4,60 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.a212423.data.TransitPassItem
-import com.example.a212423.data.TransitUiState
+import com.example.a212423.data.TicketEntity
 import com.example.a212423.ui.viewmodel.TransitViewModel
 
 @Composable
 fun TicketSummaryScreen(
     viewModel: TransitViewModel,
-    uiState: TransitUiState,
+    savedRoomTickets: List<TicketEntity>,
     onNavigateToHome: () -> Unit,
     onNavigateToPlanner: () -> Unit,
+    onNavigateToCloud: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val passesList = uiState.bookedPassesList
 
     LazyColumn(
         modifier = modifier
@@ -58,13 +81,13 @@ fun TicketSummaryScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Screen 5: Summary List & Booked Passes",
+                    text = "Saved Transit Passes (Room DB)",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Shared ViewModel State List (${passesList.size} Active Passes)",
+                    text = "Persisted offline via Room Database (${savedRoomTickets.size} stored)",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
@@ -72,8 +95,7 @@ fun TicketSummaryScreen(
             }
         }
 
-        // Display List of Booked Passes from ViewModel State
-        if (passesList.isEmpty()) {
+        if (savedRoomTickets.isEmpty()) {
             item {
                 OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -86,7 +108,7 @@ fun TicketSummaryScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "No transit passes added yet.",
+                            text = "No tickets stored in Room Database yet.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -94,22 +116,25 @@ fun TicketSummaryScreen(
                         Button(onClick = onNavigateToPlanner) {
                             Icon(Icons.Default.Add, contentDescription = "Add")
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add First Pass")
+                            Text("Create & Save Ticket")
                         }
                     }
                 }
             }
         } else {
-            items(passesList) { pass ->
-                PassItemSummaryCard(
-                    pass = pass,
-                    onDeletePass = { viewModel.removePassFromSummaryList(pass) },
-                    onSharePass = { sharePassDetails(context, pass) }
+            items(savedRoomTickets, key = { it.id }) { ticket ->
+                RoomTicketSummaryCard(
+                    ticket = ticket,
+                    onDeleteTicket = { viewModel.deleteTicketFromRoom(ticket) },
+                    onShareTicket = { shareRoomTicketDetails(context, ticket) },
+                    onSyncToCloud = {
+                        viewModel.shareTicketToCloud(ticket)
+                        onNavigateToCloud()
+                    }
                 )
             }
         }
 
-        // Action Buttons -> Return Home or Add Another Pass
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -122,7 +147,7 @@ fun TicketSummaryScreen(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = "Add")
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add Pass")
+                    Text("New Ticket")
                 }
 
                 Button(
@@ -137,17 +162,16 @@ fun TicketSummaryScreen(
             }
         }
 
-        item {
-            Spacer(modifier = Modifier.height(32.dp))
-        }
+        item { Spacer(modifier = Modifier.height(32.dp)) }
     }
 }
 
 @Composable
-fun PassItemSummaryCard(
-    pass: TransitPassItem,
-    onDeletePass: () -> Unit,
-    onSharePass: () -> Unit
+fun RoomTicketSummaryCard(
+    ticket: TicketEntity,
+    onDeleteTicket: () -> Unit,
+    onShareTicket: () -> Unit,
+    onSyncToCloud: () -> Unit
 ) {
     ElevatedCard(
         modifier = Modifier
@@ -173,20 +197,31 @@ fun PassItemSummaryCard(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    Text(
-                        text = pass.ticketId,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Storage,
+                            contentDescription = "Room",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = ticket.ticketId,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onSharePass) {
+                    IconButton(onClick = onShareTicket) {
                         Icon(Icons.Default.Share, contentDescription = "Share", tint = MaterialTheme.colorScheme.primary)
                     }
-                    IconButton(onClick = onDeletePass) {
+                    IconButton(onClick = onDeleteTicket) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -194,28 +229,23 @@ fun PassItemSummaryCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = "${pass.origin} → ${pass.destination}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Passenger: ${pass.passengerName} • ${pass.transportType}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Distance: ${pass.distanceKm} KM • CO₂ Saved: ${"%.2f".format(pass.co2SavedKg)} kg",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+            Column {
+                Text(
+                    text = "${ticket.origin} → ${ticket.destination}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Passenger: ${ticket.passengerName} • ${ticket.transportType}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Distance: ${"%.1f".format(ticket.distanceKm)} KM • CO₂ Saved: ${"%.2f".format(ticket.co2SavedKg)} kg • ${ticket.bookingTimestamp}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -225,41 +255,45 @@ fun PassItemSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                TextButton(onClick = onSyncToCloud) {
+                    Icon(
+                        imageVector = if (ticket.syncedToCloud) Icons.Default.CloudDone else Icons.Default.CloudUpload,
+                        contentDescription = "Share to Cloud",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (ticket.syncedToCloud) "Synced to Cloud" else "Share to Cloud Feed")
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.QrCode,
                         contentDescription = "QR",
-                        modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Shared ViewModel Pass",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "RM ${"%.2f".format(ticket.totalFare)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
-
-                Text(
-                    text = "RM ${"%.2f".format(pass.totalFare)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
             }
         }
     }
 }
 
-private fun sharePassDetails(context: Context, pass: TransitPassItem) {
+private fun shareRoomTicketDetails(context: Context, ticket: TicketEntity) {
     val shareText = """
-        🚆 UKM Transit Pass (SDG 11 Impact)
-        Ticket ID: ${pass.ticketId}
-        Passenger: ${pass.passengerName}
-        Route: ${pass.origin} -> ${pass.destination}
-        Mode: ${pass.transportType}
-        Total Fare: RM ${"%.2f".format(pass.totalFare)}
-        CO2 Saved: ${"%.2f".format(pass.co2SavedKg)} kg
+        LaluanUKM Eco-Transit Pass (SDG 11)
+        Ticket ID: ${ticket.ticketId}
+        Passenger: ${ticket.passengerName}
+        Route: ${ticket.origin} -> ${ticket.destination}
+        Mode: ${ticket.transportType}
+        Total Fare: RM ${"%.2f".format(ticket.totalFare)}
+        CO2 Saved: ${"%.2f".format(ticket.co2SavedKg)} kg
     """.trimIndent()
 
     val sendIntent = Intent().apply {
@@ -268,6 +302,6 @@ private fun sharePassDetails(context: Context, pass: TransitPassItem) {
         type = "text/plain"
     }
 
-    val shareIntent = Intent.createChooser(sendIntent, "Share UKM Transit Pass")
+    val shareIntent = Intent.createChooser(sendIntent, "Share LaluanUKM Ticket")
     context.startActivity(shareIntent)
 }

@@ -66,23 +66,26 @@ class FirebaseService(context: Context) {
             }
     }
 
+    private var activeListener: ListenerRegistration? = null
+
     /**
      * Subscribes to live updates from the Firestore collection 'community_transit_posts'.
      */
     fun observeCommunityPosts(
         onPostsUpdated: (List<CommunityTransitPost>) -> Unit,
         onStatusMessage: (String) -> Unit
-    ): ListenerRegistration? {
+    ) {
+        stopObserving()
         if (!isConfigured) {
             onStatusMessage("Cloud ready — add app/google-services.json & enable Firestore + Anonymous Auth to sync live.")
-            return null
+            return
         }
 
-        var registration: ListenerRegistration? = null
         ensureAuthenticated(
             onReady = {
+                stopObserving()
                 val db = FirebaseFirestore.getInstance()
-                registration = db.collection(COLLECTION_COMMUNITY_POSTS)
+                activeListener = db.collection(COLLECTION_COMMUNITY_POSTS)
                     .orderBy("createdAtMs", Query.Direction.DESCENDING)
                     .limit(25)
                     .addSnapshotListener { snapshots, error ->
@@ -113,7 +116,11 @@ class FirebaseService(context: Context) {
             },
             onError = { msg -> onStatusMessage(msg) }
         )
-        return registration
+    }
+
+    fun stopObserving() {
+        activeListener?.remove()
+        activeListener = null
     }
 
     /**
@@ -128,6 +135,7 @@ class FirebaseService(context: Context) {
         ensureAuthenticated(
             onReady = { uid ->
                 val safeCrowd = if (crowdStatus in ALLOWED_CROWD_STATUSES) crowdStatus else "Moderate"
+                val docId = "${ticket.ticketId.take(24)}-$nowMs"
                 val passData = hashMapOf(
                     "uid" to uid,
                     "ticketId" to ticket.ticketId.take(40),
@@ -144,7 +152,7 @@ class FirebaseService(context: Context) {
                 )
 
                 val post = CommunityTransitPost(
-                    documentId = ticket.ticketId,
+                    documentId = docId,
                     uid = uid,
                     ticketId = ticket.ticketId,
                     passengerName = ticket.passengerName,
@@ -161,7 +169,7 @@ class FirebaseService(context: Context) {
 
                 FirebaseFirestore.getInstance()
                     .collection(COLLECTION_COMMUNITY_POSTS)
-                    .document(ticket.ticketId)
+                    .document(docId)
                     .set(passData)
                     .addOnSuccessListener {
                         onResult(true, "Synced pass ${ticket.ticketId} to Cloud Firestore!", post)

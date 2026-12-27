@@ -10,7 +10,6 @@ import com.example.a212423.data.TicketRepository
 import com.example.a212423.data.TransitApiClient
 import com.example.a212423.data.TransitUiState
 import com.example.a212423.data.UkmCampusStops
-import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,8 +46,6 @@ class TransitViewModel(
         TransitUiState(isFirebaseConfigured = firebaseService.isConfigured)
     )
     val uiState: StateFlow<TransitUiState> = _uiState.asStateFlow()
-
-    private var firestoreListener: ListenerRegistration? = null
 
     // Pillar 1: Room Database Streams
     val roomTicketsStream: StateFlow<List<TicketEntity>> =
@@ -328,9 +325,8 @@ class TransitViewModel(
     // -------------------------------------------------------------------------
 
     fun startCloudFeedListener() {
-        firestoreListener?.remove()
         _uiState.update { it.copy(isFirebaseConfigured = firebaseService.isConfigured) }
-        firestoreListener = firebaseService.observeCommunityPosts(
+        firebaseService.observeCommunityPosts(
             onPostsUpdated = { posts ->
                 _uiState.update { it.copy(communityPosts = posts) }
             },
@@ -393,7 +389,6 @@ class TransitViewModel(
     }
 
     override fun onCleared() {
-        super.onCleared()
-        firestoreListener?.remove()
+        firebaseService.stopObserving()
     }
 }

@@ -8,10 +8,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -67,15 +71,19 @@ fun SensorScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val fusedLocationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
+    val fusedLocationClient = remember(context) {
+        runCatching { LocationServices.getFusedLocationProviderClient(context) }.getOrNull()
+    }
     var monitorAccelerometer by remember { mutableStateOf(true) }
+    var customLatInput by remember { mutableStateOf("%.4f".format(uiState.gpsLatitude)) }
+    var customLngInput by remember { mutableStateOf("%.4f".format(uiState.gpsLongitude)) }
 
     // Real Accelerometer hardware listener with proper Compose lifecycle cleanup
     DisposableEffect(monitorAccelerometer) {
-        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        if (!monitorAccelerometer || accelerometer == null) {
+        if (!monitorAccelerometer || sensorManager == null || accelerometer == null) {
             viewModel.setAccelerometerActive(false)
             onDispose { }
         } else {
@@ -83,8 +91,8 @@ fun SensorScreen(
             var lastEmitMs = 0L
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
+                    if (event.values.size < 3) return
                     val now = System.currentTimeMillis()
-                    // Throttle UI updates to ~5 Hz for smooth performance
                     if (now - lastEmitMs >= 200L) {
                         lastEmitMs = now
                         viewModel.updateAccelerometerReading(
@@ -106,48 +114,130 @@ fun SensorScreen(
     }
 
     @SuppressLint("MissingPermission")
-    fun requestLiveGpsFix() {
-        viewModel.updateGpsStatusMessage("Acquiring live GPS fix from FusedLocationProviderClient...")
-        val cancellationTokenSource = CancellationTokenSource()
-        fusedLocationClient.getCurrentLocation(
-            Priority.PRIORITY_HIGH_ACCURACY,
-            cancellationTokenSource.token
-        ).addOnSuccessListener { location ->
-            if (location != null) {
-                viewModel.updateGpsCoordinates(
-                    lat = location.latitude,
-                    lng = location.longitude,
-                    sourceLabel = "Live Hardware GPS"
-                )
+    fun fallbackLocationManagerFix(hasFine: Boolean, hasCoarse: Boolean): Location? {
+        return try {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return null
+            val providers = buildList {
+                if (hasFine) add(LocationManager.GPS_PROVIDER)
+                if (hasFine || hasCoarse) add(LocationManager.NETWORK_PROVIDER)
+                add(LocationManager.PASSIVE_PROVIDER)
+            }
+            providers.firstNotNullOfOrNull { provider ->
+                runCatching {
+                    if (locationManager.isProviderEnabled(provider)) {
+                        locationManager.getLastKnownLocation(provider)
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun requestLiveGpsFix(hasFine: Boolean, hasCoarse: Boolean) {
+        if (!hasFine && !hasCoarse) {
+            viewModel.updateGpsStatusMessage("Location permission is required to read device GPS.")
+            return
+        }
+
+        viewModel.updateGpsStatusMessage("Acquiring live GPS fix...")
+
+        val client = fusedLocationClient
+        if (client == null) {
+            val fallback = fallbackLocationManagerFix(hasFine, hasCoarse)
+            if (fallback != null) {
+                customLatInput = "%.4f".format(fallback.latitude)
+                customLngInput = "%.4f".format(fallback.longitude)
+                viewModel.updateGpsCoordinates(fallback.latitude, fallback.longitude, "Android LocationManager")
             } else {
-                fusedLocationClient.lastLocation.addOnSuccessListener { last ->
-                    if (last != null) {
+                viewModel.updateGpsStatusMessage(
+                    "Google Play Services unavailable and no cached GPS fix. Use Manual Coordinates or UKM Preset below."
+                )
+            }
+            return
+        }
+
+        // Android 12+: PRIORITY_HIGH_ACCURACY requires FINE location; use BALANCED when only COARSE is granted.
+        val priority = if (hasFine) {
+            Priority.PRIORITY_HIGH_ACCURACY
+        } else {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        }
+
+        try {
+            val cancellationTokenSource = CancellationTokenSource()
+            client.getCurrentLocation(priority, cancellationTokenSource.token)
+                .addOnSuccessListener { location ->
+                    if (location != null) {
+                        customLatInput = "%.4f".format(location.latitude)
+                        customLngInput = "%.4f".format(location.longitude)
                         viewModel.updateGpsCoordinates(
-                            lat = last.latitude,
-                            lng = last.longitude,
-                            sourceLabel = "Last Known GPS"
+                            lat = location.latitude,
+                            lng = location.longitude,
+                            sourceLabel = if (hasFine) "Live Hardware GPS" else "Approximate Location"
                         )
                     } else {
-                        viewModel.updateGpsStatusMessage(
-                            "No GPS fix yet (on emulator, set coordinates in Extended Controls → Location or tap UKM Campus Preset below)."
-                        )
+                        try {
+                            client.lastLocation
+                                .addOnSuccessListener { last ->
+                                    val resolved = last ?: fallbackLocationManagerFix(hasFine, hasCoarse)
+                                    if (resolved != null) {
+                                        customLatInput = "%.4f".format(resolved.latitude)
+                                        customLngInput = "%.4f".format(resolved.longitude)
+                                        viewModel.updateGpsCoordinates(
+                                            lat = resolved.latitude,
+                                            lng = resolved.longitude,
+                                            sourceLabel = "Last Known GPS"
+                                        )
+                                    } else {
+                                        viewModel.updateGpsStatusMessage(
+                                            "No GPS signal yet (turn on Location/GPS or use UKM Preset / Manual Coordinates below)."
+                                        )
+                                    }
+                                }
+                                .addOnFailureListener { e ->
+                                    viewModel.updateGpsStatusMessage("GPS unavailable: ${e.localizedMessage}")
+                                }
+                        } catch (e: Throwable) {
+                            viewModel.updateGpsStatusMessage("GPS fallback error: ${e.localizedMessage}")
+                        }
                     }
                 }
+                .addOnFailureListener { e ->
+                    val fallback = fallbackLocationManagerFix(hasFine, hasCoarse)
+                    if (fallback != null) {
+                        customLatInput = "%.4f".format(fallback.latitude)
+                        customLngInput = "%.4f".format(fallback.longitude)
+                        viewModel.updateGpsCoordinates(fallback.latitude, fallback.longitude, "LocationManager GPS")
+                    } else {
+                        viewModel.updateGpsStatusMessage("GPS Error: ${e.localizedMessage ?: "Unable to read location"}")
+                    }
+                }
+        } catch (e: SecurityException) {
+            viewModel.updateGpsStatusMessage("Location permission error: ${e.localizedMessage}")
+        } catch (e: Throwable) {
+            val fallback = fallbackLocationManagerFix(hasFine, hasCoarse)
+            if (fallback != null) {
+                viewModel.updateGpsCoordinates(fallback.latitude, fallback.longitude, "LocationManager GPS")
+            } else {
+                viewModel.updateGpsStatusMessage("Location service error: ${e.localizedMessage}")
             }
-        }.addOnFailureListener { e ->
-            viewModel.updateGpsStatusMessage("GPS Error: ${e.localizedMessage}")
         }
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
-            requestLiveGpsFix()
+        val hasFine = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val hasCoarse = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (hasFine || hasCoarse) {
+            requestLiveGpsFix(hasFine, hasCoarse)
         } else {
-            viewModel.updateGpsStatusMessage("Location permission denied. Enable location access to detect your nearest UKM bus stop.")
+            viewModel.updateGpsStatusMessage("Location permission denied. Enable location access or use UKM Preset / Manual Coordinates below.")
         }
     }
 
@@ -162,7 +252,7 @@ fun SensorScreen(
         ) == PackageManager.PERMISSION_GRANTED
 
         if (hasFine || hasCoarse) {
-            requestLiveGpsFix()
+            requestLiveGpsFix(hasFine, hasCoarse)
         } else {
             locationPermissionLauncher.launch(
                 arrayOf(
@@ -261,12 +351,51 @@ fun SensorScreen(
                         Text("Detect Live Device GPS")
                     }
 
+                    // Manual Latitude / Longitude entry (useful indoors or on emulator)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = customLatInput,
+                            onValueChange = { customLatInput = it },
+                            label = { Text("Latitude") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = customLngInput,
+                            onValueChange = { customLngInput = it },
+                            label = { Text("Longitude") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val lat = customLatInput.trim().toDoubleOrNull()
+                            val lng = customLngInput.trim().toDoubleOrNull()
+                            if (lat != null && lng != null && lat in -90.0..90.0 && lng in -180.0..180.0) {
+                                viewModel.updateGpsCoordinates(lat, lng, "Custom Coordinates")
+                            } else {
+                                viewModel.updateGpsStatusMessage("Please enter valid numeric Latitude (-90..90) and Longitude (-180..180).")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Text("Apply Custom Coordinates")
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = {
+                                customLatInput = "2.9278"
+                                customLngInput = "101.7780"
                                 viewModel.updateGpsCoordinates(
                                     lat = 2.9278,
                                     lng = 101.7780,
@@ -357,10 +486,10 @@ fun SensorScreen(
             }
         }
 
-        // Nearest UKM Bus Stops ranked by Haversine GPS distance
+        // Nearest UKM Bus Stops ranked by Haversine GPS distance (tap any stop to select)
         item {
             Text(
-                text = "Nearest UKM Campus Bus Stops",
+                text = "Nearest UKM Campus Bus Stops (Tap to Select)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -368,7 +497,17 @@ fun SensorScreen(
 
         itemsIndexed(uiState.nearestStops.take(5)) { index, stopDistance ->
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        customLatInput = "%.4f".format(stopDistance.stop.latitude)
+                        customLngInput = "%.4f".format(stopDistance.stop.longitude)
+                        viewModel.updateGpsCoordinates(
+                            lat = stopDistance.stop.latitude,
+                            lng = stopDistance.stop.longitude,
+                            sourceLabel = "Selected ${stopDistance.stop.name}"
+                        )
+                    },
                 shape = MaterialTheme.shapes.medium,
                 color = if (index == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp
